@@ -2,10 +2,11 @@
 
 설정과 사용법은 [README.md](README.md)에 있습니다. 이 문서는 코드가 어떻게 짜여 있는지와 지금까지 무엇이 바뀌었는지를 정리합니다.
 
-## 현재 상태 (MVP, 2026-10-22)
+## 현재 상태 (MVP, 2026-11-23)
 
 - **병원 데이터**: 실제 파트너 병원은 아직 없습니다. 예전에 넣어 둔 샘플 병원 120곳과 코드 속 샘플 목록, 500곳 자동 생성 코드는 모두 삭제했습니다. 디렉토리에는 포털로 등록한 파트너와 공공데이터(건강보험심사평가원) 병원만 나타납니다.
-- **공공데이터**: 서울의 피부과·성형외과 진료 의원·병원과 미용 치과·한의원 3,719곳(`aesthetic` 범위)이 들어와 있고, 매월 1일 GitHub Actions가 자동으로 갱신합니다.
+- **저장 방식**: 데이터베이스 없이, 병원 목록은 `data/clinics.json` 파일, 사용자가 보내는 정보(대기자 이메일·예약 요청·파트너 등록)는 Google 스프레드시트에 저장합니다.
+- **공공데이터**: 서울의 피부과·성형외과 진료 의원·병원과 미용 치과·한의원 3,737곳(`aesthetic` 범위)이 들어와 있고, 매월 1일 GitHub Actions가 자동으로 갱신합니다. 원장 이름은 464곳에 있습니다(홈페이지 355 · 병원명 108 · 코미케어 확인 1).
 - **리뷰**: 샘플 리뷰 32개는 삭제했습니다. 실제 리뷰가 없을 때는 빈 안내와 `0 / – / –` 통계가 보이고, 점수를 만들어 내지 않습니다.
 
 ## 파일 구성
@@ -14,33 +15,42 @@
 |---|---|
 | `index.html` | 메인 페이지 마크업 (히어로, 진단 퀴즈, 비교, 디렉토리, 영수증 마스킹 데모, 리뷰, 의사 섹션, 모달) |
 | `index.css` | 스타일. 색은 `:root`, `html[data-theme="light"]`, `html[data-theme="dark"]` 세 블록의 변수로만 지정 |
-| `app.js` | 화면 동작: 퀴즈, 디렉토리 렌더링·필터·검색, 병원 모달, 예약, 리뷰 작성 시뮬레이터, 테마 |
+| `app.js` | 화면 동작: 퀴즈, `data/clinics.json` 읽기, 디렉토리 렌더링·필터·검색, 병원 모달, 예약 요청, 리뷰 작성 시뮬레이터, 테마 |
 | `i18n.js` | 4개 언어 문구(`translations`), 병원명·의사명·위치·직함·진료시간 번역 사전(`entityParts`, `titleSegments`, `localizeEntity`) |
 | `clinic.html` | 파트너 등록 포털 (초대 코드 확인, 다국어 입력 탭, 빈 번역 경고, 실시간 미리보기) |
 | `whitepaper.html` | 파트너 의료진용 백서 (4개 언어) |
-| `api/clinics.js` | `GET` 병원 목록. 1,000행씩 페이지로 읽고 파트너 → 공공데이터 순으로 반환. DB 오류 시 500 |
-| `api/submit-clinic.js` | `POST` 파트너 등록. 초대 코드 검증, 지도 URL 검증, 번역 정리, 오래된 DB면 없는 컬럼을 빼고 저장 |
-| `api/book.js`, `api/subscribe.js` | 예약, 대기자 명단 |
+| `data/clinics.json` | 병원 목록. 한 줄에 병원 하나, 빈 값은 생략. `id` 순 정렬 |
+| `api/submit-clinic.js` | `POST` 파트너 등록. 초대 코드·지도 URL 검증, 번역 정리 후 시트 `partners` 탭에 `pending`으로 저장 |
+| `api/book.js`, `api/subscribe.js` | 예약 요청(`bookings` 탭), 대기자 명단(`leads` 탭) |
+| `api/_lib/sheet.js` | Apps Script 웹 앱으로 전송(비밀 값 포함, 15초 제한). 설정이 없으면 503 |
 | `api/_lib/security.js` | 초대 코드 비교(타이밍 안전), 지도 URL 허용 목록, 번역 입력 정리 |
-| `scripts/import-hira.js` | 심평원 병원정보서비스 → `clinics` (source = `hira`) |
-| `supabase_schema.sql` | 테이블·RLS·마이그레이션. 샘플 데이터 INSERT는 없음 |
+| `scripts/google-apps-script.gs` | 스프레드시트 쪽 저장 스크립트. 비밀 값 확인, 동시 접수 잠금, 수식 실행 방지, 승인된 파트너 목록 제공 |
+| `scripts/import-hira.js` | 심평원 병원정보서비스 → `data/clinics.json` (source = `hira`). `hira_ykiho`로 병합, 일시 오류 재시도 |
+| `scripts/enrich-doctors.js` | 원장 이름: 홈페이지·병원명·운영자 확인 |
+| `scripts/apply-partners.js` | 시트에서 `approved`인 등록을 `data/clinics.json`에 반영하고 시트에 `applied` 표시 |
+| `scripts/lib/clinic-store.js` | `data/clinics.json` 읽기·쓰기 |
 
 ## 병원 데이터 흐름
 
 ```
-파트너 원장  ──(/clinic 포털)──> POST /api/submit-clinic ──> clinics (source = 'partner')
-운영자       ──(node scripts/import-hira.js)──> 심평원 API ──> clinics (source = 'hira')
-방문자 화면  <──────────────── GET /api/clinics <──────────── clinics (active = true)
+파트너 원장  ──(/clinic 포털)──> POST /api/submit-clinic ──> 시트 partners (pending)
+운영자       ──(시트에서 상태를 approved로)
+GitHub Actions (매월) ──> apply-partners.js ──> data/clinics.json (source = 'partner')
+                      ──> import-hira.js ──> 심평원 API ──> data/clinics.json (source = 'hira')
+                      ──> enrich-doctors.js ──> 원장 이름
+                      ──> git commit/push ──> Vercel 재배포
+방문자 화면  <──────────── GET data/clinics.json (정적 파일, active ≠ false)
+방문자 입력  ──> POST /api/book, /api/subscribe ──> 시트 bookings, leads
 ```
 
 - **파트너 병원**: 평점·리뷰 점수는 실제 리뷰가 쌓인 뒤에만 표시합니다. 리뷰가 없으면 카드에 "신규", 모달에 "아직 리뷰가 없습니다"가 나옵니다.
-- **공공데이터 병원**: "미인증 · 공공데이터" 배지와 사실 정보(주소, 전화, 진료과목, 의료진 수)와 출처만 표시합니다. 평점·리뷰·의사 프로필·예약은 없습니다.
+- **공공데이터 병원**: "미인증 · 공공데이터" 배지와 사실 정보(주소, 전화, 진료과목, 의료진 수), 출처별 원장 이름만 표시합니다. 평점·리뷰·의사 프로필은 없습니다.
 
 ## 번역 방식
 
 - 화면 문구: `i18n.js`의 `translations` 키 → `t('key')`.
 - 병원명·의사명·위치·직함·진료시간: 영어로 저장된 값을 단어 사전으로 조합합니다. 모르는 단어가 하나라도 있으면 그 항목은 영어 원문 그대로 둡니다(섞여 나오지 않게).
-- 파트너가 포털에서 입력한 번역(`translations` 컬럼)이 있으면 그 값을 먼저 씁니다.
+- 파트너가 포털에서 입력한 번역(`translations` 필드)이 있으면 그 값을 먼저 씁니다.
 - 공공데이터 병원명은 한국어 원문 그대로입니다.
 
 ## 주요 변경 내역
@@ -61,6 +71,7 @@
 | 2026-10-22 | 병원 홈페이지에서 원장 이름 수집(출처·확인일 표시, 체인 공용 사이트 이름 제외), "이 병원 원장님이신가요?" 등록 → 공공데이터 카드를 파트너로 전환 |
 | 2026-10-22 | 원장 이름 425곳: 홈페이지 317 · 병원명 107("김소영피부과의원" 형태) · 코미케어 확인 1(아이필유의원 권혜련), 출처별 표시 |
 | 2026-10-22 | 미용 치과 230곳(심미·미백·교정 등)·한의원 4곳(다이어트·미인 등) 추가 → 치아·한방 카테고리 표시 (총 3,719곳) |
+| 2026-11-23 | Supabase 제거: 병원 목록은 `data/clinics.json`, 접수는 Google 스프레드시트. 파트너 등록은 시트 승인 후 게시. 공공데이터로 병원 목록 재구축, 원장 이름 재수집. 예약 폼이 실제로 전송되도록 연결(이전에는 저장되지 않았음), 예약은 "요청 접수"로 안내 |
 
 ## 아직 남은 것
 

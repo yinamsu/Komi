@@ -401,7 +401,7 @@
                 <li data-sec="sitemap"><a href="#sitemap">2. Portal Sitemap</a></li>
                 <li data-sec="features"><a href="#features">3. Core Features Spec</a></li>
                 <li data-sec="architecture"><a href="#architecture">4. System Architecture</a></li>
-                <li data-sec="database"><a href="#database">5. Database Schema</a></li>
+                <li data-sec="database"><a href="#database">5. Data Schema</a></li>
                 <li data-sec="future"><a href="#future">6. Partnership Roadmap</a></li>
             </ul>
         </aside>
@@ -520,7 +520,7 @@
                 <div class="trans-block lang-ko">
                     <h1>2. 포탈 사이트맵 및 라우팅 구조</h1>
                     <p>
-                        코미케어 시스템은 Vercel Edge 네트워크 기반의 초고속 정적 리소스 로딩과 Supabase 데이터 연동을 위한 서버리스 백엔드로 구성됩니다. 전체 사이트맵 및 라우팅 구성은 다음과 같습니다.
+                        코미케어 시스템은 Vercel Edge 네트워크로 전송되는 정적 페이지·병원 데이터 파일과, 접수 내용을 Google 스프레드시트로 보내는 서버리스 함수로 구성됩니다. 전체 사이트맵 및 라우팅 구성은 다음과 같습니다.
                     </p>
                     <div class="sitemap-tree">
                         <div class="sitemap-node">
@@ -542,7 +542,7 @@
                 <div class="trans-block lang-ja">
                     <h1>2. ポータルサイトマップとルーティング構造</h1>
                     <p>
-                        KOMICAREは、Vercel Edgeネットワークによる超高速静的リソースの配信と、Supabaseによる動的なデータ管理で構成されています。全体のサイトマップおよびルーティング構造は以下の通りです。
+                        KOMICAREは、Vercel Edgeネットワークで配信される静的ページ・クリニックデータファイルと、受付内容をGoogleスプレッドシートへ送るサーバーレス関数で構成されています。全体のサイトマップおよびルーティング構造は以下の通りです。
                     </p>
                     <div class="sitemap-tree">
                         <div class="sitemap-node">
@@ -564,7 +564,7 @@
                 <div class="trans-block lang-zh">
                     <h1>2. 门户网站地图与路由架构</h1>
                     <p>
-                        KOMICARE 系统基于 Vercel Edge 边缘网络提供极速静态资源加载，并结合 Supabase 数据库实现无服务器后端架构。整体路由与网站地图如下：
+                        KOMICARE 系统由经 Vercel Edge 边缘网络分发的静态页面与诊所数据文件，以及将提交内容写入 Google 表格的无服务器函数组成。整体路由与网站地图如下：
                     </p>
                     <div class="sitemap-tree">
                         <div class="sitemap-node">
@@ -678,13 +678,14 @@
     │
     ├── (Reads Static HTML/CSS/JS) ──> Vercel Edge CDN
     │
-    ├── (GET /api/clinics) ──────────> Vercel Serverless Function ──> Supabase DB
+    ├── (GET data/clinics.json) ────> Vercel Edge CDN (static file)
     │
-    └── (POST /api/submit-clinic) ───> Vercel Serverless Function ──> Supabase DB
+    └── (POST /api/submit-clinic, /api/book, /api/subscribe) ──> Vercel Serverless ──> Google Sheet
 
-[Operator] node scripts/import-hira.js ──> HIRA open data API ──> Supabase DB (source = 'hira')</code></pre>
+[GitHub Actions, monthly] approved partners (Sheet) + HIRA open data API
+    ──> data/clinics.json ──> git push ──> Vercel redeploy</code></pre>
                     <p>
-                        <strong>Serverless API Layer</strong>: Implemented in Node.js, routing database transactions securely to prevent direct client access to administrative tables. The Supabase service key and the partner invite code exist only on the server; clinic and review text is escaped before rendering, and map embeds are limited to Google Maps URLs.
+                        <strong>Serverless API Layer</strong>: Implemented in Node.js. The sheet webhook secret and the partner invite code exist only on the server, and partner registrations are published only after an operator approves them in the sheet; clinic and review text is escaped before rendering, and map embeds are limited to Google Maps URLs.
                     </p>
                 </div>
 
@@ -698,13 +699,14 @@
     │
     ├── (정적 리소스 로드) ──────────> Vercel Edge CDN (캐싱)
     │
-    ├── (GET /api/clinics) ──────────> Vercel Serverless ──> Supabase DB
+    ├── (GET data/clinics.json) ────> Vercel Edge CDN (정적 파일)
     │
-    └── (POST /api/submit-clinic) ───> Vercel Serverless ──> Supabase DB
+    └── (POST /api/submit-clinic, /api/book, /api/subscribe) ──> Vercel Serverless ──> Google 스프레드시트
 
-[운영자] node scripts/import-hira.js ──> 심평원 공공데이터 API ──> Supabase DB (source = 'hira')</code></pre>
+[GitHub Actions, 매월] 승인된 파트너(시트) + 심평원 공공데이터 API
+    ──> data/clinics.json ──> git push ──> Vercel 재배포</code></pre>
                     <p>
-                        <strong>서버리스 API 보안</strong>: Node.js 기반의 API 라우터만 Supabase 비공개 키(service_role)를 사용하며, 프론트엔드에는 키가 노출되지 않습니다. 파트너 초대 코드는 서버에서만 검증하고, 병원·리뷰 텍스트는 화면에 넣기 전에 이스케이프하며, 지도는 Google 지도 주소만 허용합니다.
+                        <strong>서버리스 API 보안</strong>: Node.js 기반의 API 함수만 시트 전송용 비밀 값을 사용하며, 프론트엔드에는 노출되지 않습니다. 파트너 초대 코드는 서버에서만 검증하고, 파트너 등록은 운영자가 시트에서 승인한 뒤에만 사이트에 게시되며, 병원·리뷰 텍스트는 화면에 넣기 전에 이스케이프하며, 지도는 Google 지도 주소만 허용합니다.
                     </p>
                 </div>
 
@@ -718,13 +720,14 @@
     │
     ├── (静的リソースの読み込み) ────> Vercel Edge CDN (キャッシュ)
     │
-    ├── (GET /api/clinics) ──────────> Vercel Serverless ──> Supabase DB
+    ├── (GET data/clinics.json) ────> Vercel Edge CDN (静的ファイル)
     │
-    └── (POST /api/submit-clinic) ───> Vercel Serverless ──> Supabase DB
+    └── (POST /api/submit-clinic, /api/book, /api/subscribe) ──> Vercel Serverless ──> Googleスプレッドシート
 
-[運営者] node scripts/import-hira.js ──> 健康保険審査評価院 公共データAPI ──> Supabase DB (source = 'hira')</code></pre>
+[GitHub Actions, 毎月] 承認済みパートナー(シート) + 健康保険審査評価院 公共データAPI
+    ──> data/clinics.json ──> git push ──> Vercel 再デプロイ</code></pre>
                     <p>
-                        <strong>サーバーレスAPIセキュリティ</strong>: Supabase秘密キー(service_role)はNode.jsのAPIルーターだけが使用し、フロントエンドには公開されません。パートナー招待コードはサーバー側でのみ検証し、クリニック・口コミのテキストは表示前にエスケープ、地図はGoogleマップのURLのみ許可しています。
+                        <strong>サーバーレスAPIセキュリティ</strong>: シート送信用の秘密値はNode.jsのAPI関数だけが使用し、フロントエンドには公開されません。パートナー招待コードはサーバー側でのみ検証し、パートナー登録は運営者がシートで承認した後にのみサイトに掲載され、クリニック・口コミのテキストは表示前にエスケープ、地図はGoogleマップのURLのみ許可しています。
                     </p>
                 </div>
 
@@ -738,13 +741,14 @@
     │
     ├── (静态资源加载) ──────────> Vercel Edge CDN (高速缓存)
     │
-    ├── (GET /api/clinics) ──────────> Vercel Serverless ──> Supabase DB
+    ├── (GET data/clinics.json) ────> Vercel Edge CDN (静态文件)
     │
-    └── (POST /api/submit-clinic) ───> Vercel Serverless ──> Supabase DB
+    └── (POST /api/submit-clinic, /api/book, /api/subscribe) ──> Vercel Serverless ──> Google 表格
 
-[运营方] node scripts/import-hira.js ──> 韩国健康保险审查评估院 公共数据 API ──> Supabase DB (source = 'hira')</code></pre>
+[GitHub Actions, 每月] 已批准的合作诊所(表格) + 韩国健康保险审查评估院 公共数据 API
+    ──> data/clinics.json ──> git push ──> Vercel 重新部署</code></pre>
                     <p>
-                        <strong>无服务器 API 安全</strong>: 只有基于 Node.js 的 API 路由使用 Supabase 密钥 (service_role)，前端不会暴露密钥。合作伙伴邀请码仅在服务器端验证，诊所与评价文本在显示前会被转义，地图仅允许 Google 地图地址。
+                        <strong>无服务器 API 安全</strong>: 只有基于 Node.js 的 API 函数使用表格写入密钥，前端不会暴露。合作伙伴邀请码仅在服务器端验证，合作诊所注册须经运营方在表格中批准后才会发布，诊所与评价文本在显示前会被转义，地图仅允许 Google 地图地址。
                     </p>
                 </div>
             </section>
@@ -753,11 +757,11 @@
             <section class="doc-section" id="database">
                 <!-- ENGLISH -->
                 <div class="trans-block lang-en">
-                    <h1>5. Database Relational Schema</h1>
+                    <h1>5. Clinic Data Schema</h1>
                     <p>
-                        The backend uses a standard PostgreSQL database schema. Key relational column schemas are detailed below.
+                        Clinics are stored as a JSON array in <code>data/clinics.json</code>, one object per clinic, served as a static file. Key fields are detailed below.
                     </p>
-                    <h3>Table: <code>public.clinics</code> (Primary Partner Data)</h3>
+                    <h3>File: <code>data/clinics.json</code> (one object per clinic)</h3>
                     <table>
                         <thead>
                             <tr>
@@ -769,42 +773,42 @@
                         <tbody>
                             <tr>
                                 <td><code>id</code></td>
-                                <td>SERIAL (PK)</td>
-                                <td>Auto-incrementing unique registration key.</td>
+                                <td>number</td>
+                                <td>Unique clinic key, kept across monthly refreshes.</td>
                             </tr>
                             <tr>
                                 <td><code>name</code></td>
-                                <td>TEXT</td>
+                                <td>string</td>
                                 <td>Clinic name string.</td>
                             </tr>
                             <tr>
                                 <td><code>source</code></td>
-                                <td>TEXT</td>
+                                <td>string</td>
                                 <td><code>partner</code> (registered through the portal) or <code>hira</code> (unverified public data entry).</td>
                             </tr>
                             <tr>
                                 <td><code>translations</code></td>
-                                <td>JSONB</td>
+                                <td>object</td>
                                 <td>Owner-entered ko/ja/zh display text from the partner portal.</td>
                             </tr>
                             <tr>
                                 <td><code>doctor_type</code></td>
-                                <td>TEXT</td>
+                                <td>string</td>
                                 <td><code>dermatologist</code>, <code>specialist</code>, or <code>gp</code>.</td>
                             </tr>
                             <tr>
                                 <td><code>experience_years</code></td>
-                                <td>INTEGER</td>
+                                <td>number</td>
                                 <td>Clinical experience in years, entered by the clinic. Empty if not provided.</td>
                             </tr>
                             <tr>
                                 <td><code>sleep_anesthesia</code></td>
-                                <td>BOOLEAN</td>
+                                <td>boolean</td>
                                 <td>Indicates sleep anesthesia capabilities.</td>
                             </tr>
                             <tr>
                                 <td><code>foreign_attraction_registered</code></td>
-                                <td>BOOLEAN</td>
+                                <td>boolean</td>
                                 <td>Official registration certificate for global patients.</td>
                             </tr>
                         </tbody>
@@ -813,11 +817,11 @@
 
                 <!-- KOREAN -->
                 <div class="trans-block lang-ko">
-                    <h1>5. 데이터베이스 릴레이션 스펙</h1>
+                    <h1>5. 병원 데이터 스펙</h1>
                     <p>
-                        백엔드 저장소는 PostgreSQL 기반의 관계형 스키마를 사용하여 데이터 무결성을 보장합니다.
+                        병원 정보는 <code>data/clinics.json</code>에 병원당 객체 하나의 JSON 배열로 저장되고, 정적 파일로 제공됩니다. 주요 필드는 다음과 같습니다.
                     </p>
-                    <h3>테이블 명세: <code>public.clinics</code> (협력 의원 기본 정보)</h3>
+                    <h3>파일 명세: <code>data/clinics.json</code> (병원당 객체 하나)</h3>
                     <table>
                         <thead>
                             <tr>
@@ -829,42 +833,42 @@
                         <tbody>
                             <tr>
                                 <td><code>id</code></td>
-                                <td>SERIAL (PK)</td>
+                                <td>number</td>
                                 <td>고유 인덱스 키 번호</td>
                             </tr>
                             <tr>
                                 <td><code>name</code></td>
-                                <td>TEXT</td>
+                                <td>string</td>
                                 <td>의원 이름 (국문/영문 통합 필드)</td>
                             </tr>
                             <tr>
                                 <td><code>source</code></td>
-                                <td>TEXT</td>
+                                <td>string</td>
                                 <td><code>partner</code>(포털 등록 파트너) 또는 <code>hira</code>(미인증 공공데이터 병원)</td>
                             </tr>
                             <tr>
                                 <td><code>translations</code></td>
-                                <td>JSONB</td>
+                                <td>object</td>
                                 <td>파트너 포털에서 원장이 입력한 한국어·일본어·중국어 표기</td>
                             </tr>
                             <tr>
                                 <td><code>doctor_type</code></td>
-                                <td>TEXT</td>
+                                <td>string</td>
                                 <td>의료진 자격 유형 (피부과전문의, 전문의, 일반의)</td>
                             </tr>
                             <tr>
                                 <td><code>experience_years</code></td>
-                                <td>INTEGER</td>
+                                <td>number</td>
                                 <td>원장이 입력한 임상 경력 연수 (입력하지 않으면 비어 있음)</td>
                             </tr>
                             <tr>
                                 <td><code>sleep_anesthesia</code></td>
-                                <td>BOOLEAN</td>
+                                <td>boolean</td>
                                 <td>수면 마취 및 환자 모니터링 시스템 탑재 여부</td>
                             </tr>
                             <tr>
                                 <td><code>foreign_attraction_registered</code></td>
-                                <td>BOOLEAN</td>
+                                <td>boolean</td>
                                 <td>보건복지부 지정 외국인 환자 유치기관 승인 여부</td>
                             </tr>
                         </tbody>
@@ -873,11 +877,11 @@
 
                 <!-- JAPANESE -->
                 <div class="trans-block lang-ja">
-                    <h1>5. データベースリレーション仕様</h1>
+                    <h1>5. クリニックデータ仕様</h1>
                     <p>
-                        バックエンドストレージは、データ整合性を保証するため、PostgreSQLベースのリレーションシップスキーマを使用しています。
+                        クリニック情報は <code>data/clinics.json</code> にクリニックごとに1オブジェクトのJSON配列として保存され、静的ファイルとして配信されます。主なフィールドは以下の通りです。
                     </p>
-                    <h3>テーブル仕様: <code>public.clinics</code> (提携クリニック基本情報)</h3>
+                    <h3>ファイル仕様: <code>data/clinics.json</code> (クリニックごとに1オブジェクト)</h3>
                     <table>
                         <thead>
                             <tr>
@@ -889,42 +893,42 @@
                         <tbody>
                             <tr>
                                 <td><code>id</code></td>
-                                <td>SERIAL (PK)</td>
+                                <td>number</td>
                                 <td>固有インデックスキー番号</td>
                             </tr>
                             <tr>
                                 <td><code>name</code></td>
-                                <td>TEXT</td>
+                                <td>string</td>
                                 <td>クリニック名 (日英/韓 統合フィールド)</td>
                             </tr>
                             <tr>
                                 <td><code>source</code></td>
-                                <td>TEXT</td>
+                                <td>string</td>
                                 <td><code>partner</code>（ポータル登録パートナー）または <code>hira</code>（未認証の公共データ）</td>
                             </tr>
                             <tr>
                                 <td><code>translations</code></td>
-                                <td>JSONB</td>
+                                <td>object</td>
                                 <td>パートナーポータルで院長が入力した韓国語・日本語・中国語の表記</td>
                             </tr>
                             <tr>
                                 <td><code>doctor_type</code></td>
-                                <td>TEXT</td>
+                                <td>string</td>
                                 <td>医師資格タイプ (皮膚科専門医、専門医、一般医)</td>
                             </tr>
                             <tr>
                                 <td><code>experience_years</code></td>
-                                <td>INTEGER</td>
+                                <td>number</td>
                                 <td>院長が入力した臨床経験年数（未入力の場合は空欄）</td>
                             </tr>
                             <tr>
                                 <td><code>sleep_anesthesia</code></td>
-                                <td>BOOLEAN</td>
+                                <td>boolean</td>
                                 <td>睡眠麻酔および患者モニタリング装置の有無</td>
                             </tr>
                             <tr>
                                 <td><code>foreign_attraction_registered</code></td>
-                                <td>BOOLEAN</td>
+                                <td>boolean</td>
                                 <td>保健福祉部指定 外国人患者誘致機関登録の有無</td>
                             </tr>
                         </tbody>
@@ -933,11 +937,11 @@
 
                 <!-- CHINESE -->
                 <div class="trans-block lang-zh">
-                    <h1>5. 数据库关系型规范</h1>
+                    <h1>5. 诊所数据规范</h1>
                     <p>
-                        后端采用 PostgreSQL 关系型数据库，确保数据完整性与高并发读取。
+                        诊所信息以 JSON 数组形式保存在 <code>data/clinics.json</code> 中（每家诊所一个对象），作为静态文件提供。主要字段如下：
                     </p>
-                    <h3>数据表规范: <code>public.clinics</code> (合作诊所基本信息)</h3>
+                    <h3>文件规范: <code>data/clinics.json</code> (每家诊所一个对象)</h3>
                     <table>
                         <thead>
                             <tr>
@@ -949,42 +953,42 @@
                         <tbody>
                             <tr>
                                 <td><code>id</code></td>
-                                <td>SERIAL (PK)</td>
+                                <td>number</td>
                                 <td>诊所唯一索引编号</td>
                             </tr>
                             <tr>
                                 <td><code>name</code></td>
-                                <td>TEXT</td>
+                                <td>string</td>
                                 <td>诊所名称 (中/英/韩 整合字段)</td>
                             </tr>
                             <tr>
                                 <td><code>source</code></td>
-                                <td>TEXT</td>
+                                <td>string</td>
                                 <td><code>partner</code>（通过门户注册的合作诊所）或 <code>hira</code>（未认证的公共数据）</td>
                             </tr>
                             <tr>
                                 <td><code>translations</code></td>
-                                <td>JSONB</td>
+                                <td>object</td>
                                 <td>院长在合作伙伴门户填写的韩语、日语、中文显示文本</td>
                             </tr>
                             <tr>
                                 <td><code>doctor_type</code></td>
-                                <td>TEXT</td>
+                                <td>string</td>
                                 <td>医生资质类型 (皮肤科专科医生、专科医生、普通医师)</td>
                             </tr>
                             <tr>
                                 <td><code>experience_years</code></td>
-                                <td>INTEGER</td>
+                                <td>number</td>
                                 <td>院长填写的临床从业年限（未填写则为空）</td>
                             </tr>
                             <tr>
                                 <td><code>sleep_anesthesia</code></td>
-                                <td>BOOLEAN</td>
+                                <td>boolean</td>
                                 <td>是否配备睡眠麻醉与监护设备</td>
                             </tr>
                             <tr>
                                 <td><code>foreign_attraction_registered</code></td>
-                                <td>BOOLEAN</td>
+                                <td>boolean</td>
                                 <td>保健福祉部指定吸引外国患者医疗机构认证</td>
                             </tr>
                         </tbody>

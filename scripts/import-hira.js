@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Imports clinic basics (name, address, phone, departments, doctor counts, coordinates) from the
-// HIRA hospital information open API (건강보험심사평가원 병원정보서비스, data.go.kr) into public.clinics
-// as unverified directory entries (source = 'hira'). Nothing here is shown as a verified partner.
+// HIRA hospital information open API (건강보험심사평가원 병원정보서비스, data.go.kr) into the clinic store
+// (data/clinics.json) as unverified directory entries (source = 'hira'). Nothing here is shown as a
+// verified partner.
 //
 // Usage:
 //   node scripts/import-hira.js --dry-run            # fetch only, print a summary and write scripts/hira-preview.json
-//   node scripts/import-hira.js                      # fetch and upsert into Supabase
+//   node scripts/import-hira.js                      # fetch and merge into data/clinics.json
 //   node scripts/import-hira.js --sido=110000 --depts=14,08 --limit=50
 //   node scripts/import-hira.js --scope=all          # every clinic offering the departments
 //   node scripts/import-hira.js --deactivate-missing --summary=data/hira-sync.json   # monthly job
@@ -27,14 +28,15 @@
 //
 // Env (read from the shell, then .env.local, then .env):
 //   HIRA_SERVICE_KEY            data.go.kr service key (Encoding or Decoding key both work)
-//   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   required unless --dry-run
 
 const fs = require('fs');
 const path = require('path');
+const { loadClinics, saveClinics, nextId } = require('./lib/clinic-store');
 
 const ENDPOINT = 'https://apis.data.go.kr/B551182/hospInfoServicev2/getHospBasisList';
 const DEPARTMENTS = { '14': '피부과', '08': '성형외과' };
-const PAGE_SIZE = 100;
+// Large pages: the API's latency is per request (often 10-60 s), not per row
+const PAGE_SIZE = 1000;
 
 function loadEnvFiles() {
     for (const file of ['.env.local', '.env']) {
@@ -69,10 +71,25 @@ function serviceKeyParam(key) {
     return /%[0-9A-Fa-f]{2}/.test(key) ? key : encodeURIComponent(key);
 }
 
-async function fetchPage({ key, sido, dept, clCd, pageNo }) {
+// The HIRA server sometimes answers with temporary errors (code 99 "No resources currently available",
+// HTTP 5xx, dropped connections); retry those a few times with a growing pause
+async function fetchPage(params, attempt = 1) {
+    try {
+        return await fetchPageOnce(params);
+    } catch (err) {
+        const temporary = /\b99\b|ResourceLimit|unexpected response|HTTP 5\d\d|fetch failed|ECONNRESET|ETIMEDOUT|timeout|aborted/i.test(err.message);
+        if (!temporary || attempt >= 5) throw err;
+        const wait = 2000 * attempt;
+        process.stdout.write(`\n(temporary HIRA error, retrying in ${wait / 1000}s: ${err.message.slice(0, 80)})\n`);
+        await new Promise(r => setTimeout(r, wait));
+        return fetchPage(params, attempt + 1);
+    }
+}
+
+async function fetchPageOnce({ key, sido, dept, clCd, pageNo }) {
     const filters = (dept ? `&dgsbjtCd=${dept}` : '') + (clCd ? `&clCd=${clCd}` : '');
     const query = `ServiceKey=${serviceKeyParam(key)}&pageNo=${pageNo}&numOfRows=${PAGE_SIZE}&sidoCd=${sido}${filters}&_type=json`;
-    const res = await fetch(`${ENDPOINT}?${query}`);
+    const res = await fetch(`${ENDPOINT}?${query}`, { signal: AbortSignal.timeout(120000) });
     const text = await res.text();
     let json;
     try {
@@ -244,65 +261,40 @@ async function collect({ key, sido, depts, limit, nameScan = false }) {
     return [...byId.values()].slice(0, limit).map(({ item, departments }) => toRow(item, [...departments], syncedAt));
 }
 
-function supabaseClient() {
-    const { createClient } = require('@supabase/supabase-js');
-    const url = (process.env.SUPABASE_URL || '').replace(/\/+$/, '').replace(/\/rest\/v1$/, '');
-    return createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY);
+// Merges a run into the store: existing public rows keep their id, director names and translations;
+// clinics a partner has claimed (source = 'partner') are never touched
+function mergeIntoStore(store, rows) {
+    const byYkiho = new Map(store.filter(r => r.hira_ykiho).map(r => [r.hira_ykiho, r]));
+    let id = nextId(store), added = 0, updated = 0, claimed = 0;
+    for (const row of rows) {
+        const existing = byYkiho.get(row.hira_ykiho);
+        if (existing && existing.source === 'partner') { claimed++; continue; }
+        if (existing) {
+            Object.assign(existing, row);
+            updated++;
+        } else {
+            store.push({ id: id++, ...row });
+            added++;
+        }
+    }
+    return { added, updated, claimed };
 }
 
-async function countActivePublic(supabase) {
-    const { count, error } = await supabase.from('clinics').select('*', { count: 'exact', head: true })
-        .eq('source', 'hira').eq('active', true);
-    if (error) throw error;
-    return count || 0;
-}
+const countActivePublic = store => store.filter(r => r.source === 'hira' && r.active).length;
 
-// Hides public entries this run did not see (synced_at older than this run)
-async function deactivateMissing(supabase, rows, activeBefore) {
+// Hides public entries this run did not see (closed clinics); skipped when the run looks incomplete
+function deactivateMissing(store, rows, activeBefore) {
     if (rows.length < activeBefore * 0.5) {
         console.warn(`skipping deactivation: this run returned ${rows.length} clinics but ${activeBefore} are active (possible API problem)`);
         return { skipped: true, deactivated: 0 };
     }
-    const { data, error } = await supabase.from('clinics').update({ active: false })
-        .eq('source', 'hira').eq('active', true).lt('synced_at', rows[0].synced_at).select('id');
-    if (error) throw error;
-    console.log(`deactivated ${data.length} clinics no longer in the public data`);
-    return { skipped: false, deactivated: data.length };
-}
-
-// hira_ykiho values of public listings a partner has claimed; the import must leave those rows alone
-async function claimedIds(supabase) {
-    const ids = new Set();
-    for (let from = 0; ; from += 1000) {
-        const { data, error } = await supabase.from('clinics').select('hira_ykiho')
-            .eq('source', 'partner').not('hira_ykiho', 'is', null).range(from, from + 999);
-        if (error) throw error;
-        data.forEach(r => ids.add(r.hira_ykiho));
-        if (data.length < 1000) break;
+    const seen = new Set(rows.map(r => r.hira_ykiho));
+    let deactivated = 0;
+    for (const r of store) {
+        if (r.source === 'hira' && r.active && !seen.has(r.hira_ykiho)) { r.active = false; deactivated++; }
     }
-    return ids;
-}
-
-async function upsert(rows, supabase = supabaseClient()) {
-    const claimed = await claimedIds(supabase);
-    if (claimed.size) {
-        rows = rows.filter(r => !claimed.has(r.hira_ykiho));
-        console.log(`skipping ${claimed.size} clinics claimed by partners`);
-    }
-    for (let i = 0; i < rows.length; i += 500) {
-        const chunk = rows.slice(i, i + 500);
-        const { error } = await supabase.from('clinics').upsert(chunk, { onConflict: 'hira_ykiho' });
-        if (error) {
-            if (error.code === '42703' || error.code === 'PGRST204') {
-                throw new Error(`${error.message}\nRun the "5-2" block of supabase_schema.sql in the Supabase SQL Editor first.`);
-            }
-            if (error.code === '23505' && /clinics_name_key/.test(error.message)) {
-                throw new Error(`${error.message}\nSeveral real clinics share a name. Run the "5-3" block of supabase_schema.sql (drops the UNIQUE constraint on name), then import again.`);
-            }
-            throw error;
-        }
-        console.log(`upserted ${Math.min(i + 500, rows.length)}/${rows.length}`);
-    }
+    console.log(`deactivated ${deactivated} clinics no longer in the public data`);
+    return { skipped: false, deactivated };
 }
 
 async function main() {
@@ -310,13 +302,10 @@ async function main() {
     const args = parseArgs(process.argv.slice(2));
     const key = process.env.HIRA_SERVICE_KEY;
     if (!key) throw new Error('HIRA_SERVICE_KEY is not set (data.go.kr 건강보험심사평가원_병원정보서비스 key).');
-    if (!args.dryRun && (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY)) {
-        throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required (or use --dry-run).');
-    }
 
     if (!SCOPES[args.scope]) throw new Error(`--scope must be one of: ${Object.keys(SCOPES).join(', ')}`);
     if (args.deactivateMissing && Number.isFinite(args.limit)) throw new Error('--deactivate-missing cannot be combined with --limit');
-    // The name scan adds ~110 API calls; the narrow specialist scope does not need it
+    // The name scan adds ~200 API calls; the narrow specialist scope does not need it
     const collected = await collect({ key, ...args, nameScan: args.scope !== 'specialist' && args.nameScan });
     const rows = collected.filter(SCOPES[args.scope]);
     console.log(`scope=${args.scope}: kept ${rows.length} of ${collected.length}`);
@@ -326,15 +315,16 @@ async function main() {
     if (args.dryRun) {
         const out = path.join(__dirname, 'hira-preview.json');
         fs.writeFileSync(out, JSON.stringify(rows, null, 2));
-        console.log(`dry run: wrote ${out}, nothing saved to Supabase`);
+        console.log(`dry run: wrote ${out}, data/clinics.json not changed`);
         return;
     }
-    const supabase = supabaseClient();
-    const activeBefore = await countActivePublic(supabase);
-    await upsert(rows, supabase);
-    const cleanup = args.deactivateMissing ? await deactivateMissing(supabase, rows, activeBefore) : null;
-    const activeAfter = await countActivePublic(supabase);
-    console.log(`done: ${activeAfter} active public clinics (was ${activeBefore})`);
+    const store = loadClinics();
+    const activeBefore = countActivePublic(store);
+    const merged = mergeIntoStore(store, rows);
+    const cleanup = args.deactivateMissing ? deactivateMissing(store, rows, activeBefore) : null;
+    saveClinics(store);
+    const activeAfter = countActivePublic(store);
+    console.log(`data/clinics.json: +${merged.added} new, ${merged.updated} updated, ${merged.claimed} partner-claimed left alone; ${activeAfter} active public clinics (was ${activeBefore})`);
 
     if (args.summary) {
         const summary = {
@@ -361,4 +351,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { toRow, serviceKeyParam, fetchPage, collect, isSpecialistClinic, isAestheticClinic, deactivateMissing, AESTHETIC_NAME };
+module.exports = { toRow, serviceKeyParam, fetchPage, collect, isSpecialistClinic, isAestheticClinic, deactivateMissing, mergeIntoStore, AESTHETIC_NAME };

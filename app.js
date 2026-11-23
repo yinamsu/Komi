@@ -322,6 +322,30 @@ function applyTheme(theme) {
     try { localStorage.setItem('komicare-theme', theme); } catch (e) {}
 }
 
+// Google Maps embed built from coordinates (no API key needed)
+function coordinateMapUrl(lat, lng) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return '';
+    return `https://www.google.com/maps?q=${lat},${lng}&z=16&output=embed`;
+}
+
+// Active clinics only, verified partners first; maps from coordinates when no embed URL was given,
+// and director names withheld for clinics that asked to be left out
+function prepareClinics(rows) {
+    const active = (rows || []).filter(r => r.active !== false);
+    const partners = active.filter(r => r.source !== 'hira');
+    const publicRows = active.filter(r => r.source === 'hira');
+    return [...partners, ...publicRows].map(r => ({
+        ...r,
+        source: r.source === 'hira' ? 'hira' : 'partner',
+        specialties: r.specialties || r.departments || [],
+        departments: r.departments || [],
+        translations: r.translations || {},
+        doctor_names: r.doctor_opt_out ? [] : (r.doctor_names || []),
+        doctor_source_url: r.doctor_opt_out ? null : r.doctor_source_url,
+        map_iframe: isSafeMapEmbedUrl(r.map_iframe) ? r.map_iframe : coordinateMapUrl(r.latitude, r.longitude)
+    }));
+}
+
 async function loadClinics() {
     const container = document.getElementById('dynamic-partner-list');
     const searchInput = document.getElementById('directorySearchInput');
@@ -329,18 +353,14 @@ async function loadClinics() {
     if (searchInput) searchInput.disabled = true;
 
     try {
-        const response = await fetch('/api/clinics');
-        const result = await response.json();
-
-        if (result && result.success && result.clinics) {
-            loadedClinicsGlobal = result.clinics;
-            renderClinicCards(result.clinics);
-        } else if (container) {
-            loadedClinicsGlobal = [];
-            container.innerHTML = `<div class="text-center" style="padding:40px; color:var(--text-muted); width:100%;">${escapeHTML(t('directory.load_error'))}</div>`;
-        }
+        // Static file rebuilt monthly by GitHub Actions (scripts/import-hira.js, enrich-doctors.js)
+        const response = await fetch('data/clinics.json');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const rows = await response.json();
+        loadedClinicsGlobal = prepareClinics(rows);
+        renderClinicCards(loadedClinicsGlobal);
     } catch (error) {
-        console.error("API fetch error, clinic list unavailable:", error);
+        console.error("Clinic list unavailable:", error);
         loadedClinicsGlobal = [];
         if (container) container.innerHTML = `<div class="text-center" style="padding:40px; color:var(--text-muted); width:100%;">${escapeHTML(t('directory.load_error'))}</div>`;
     } finally {
@@ -764,6 +784,39 @@ function initClinicDetailModal() {
     document.getElementById('btnShowBookingForm')?.addEventListener('click', () => {
         document.getElementById('clinic-map-view').classList.remove('active');
         document.getElementById('clinic-booking-view').classList.add('active');
+    });
+
+    // Booking requests go to the "bookings" tab of the Google Sheet via /api/book
+    const bookingForm = document.getElementById('clinicBookingForm');
+    bookingForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const clinic = loadedClinicsGlobal.find(c => c.id === parseInt(activeClinicId, 10));
+        const submitBtn = bookingForm.querySelector('button[type="submit"]');
+        const original = submitBtn ? submitBtn.innerHTML : '';
+        if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = t('booking.securing'); }
+        try {
+            const res = await fetch('/api/book', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    clinicId: activeClinicId,
+                    clinicName: clinic ? clinic.name : '',
+                    clientName: document.getElementById('bookingName').value,
+                    clientEmail: document.getElementById('bookingEmail').value,
+                    bookingDate: document.getElementById('bookingDate').value,
+                    bookingTime: document.getElementById('bookingTime').value,
+                    treatment: document.getElementById('bookingTreatment').value
+                })
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            bookingForm.style.display = 'none';
+            document.getElementById('booking-success-view').style.display = 'block';
+        } catch (err) {
+            console.error('Booking request failed:', err);
+            alert(t('booking.error'));
+        } finally {
+            if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = original; }
+        }
     });
 
     document.getElementById('btnBackToMap')?.addEventListener('click', resetBookingViews);

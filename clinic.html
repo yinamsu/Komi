@@ -610,10 +610,9 @@
     <div class="success-overlay" id="successDialog">
         <div class="success-card">
             <div class="success-icon">✓</div>
-            <h3>Registration Complete</h3>
-            <p>Your clinic has been successfully registered to KOMICARE Boutique listings.</p>
+            <h3>Registration Received</h3>
+            <p>Thank you. KOMICARE will review your details and publish the listing on the site, usually within a few days. We'll reach out if anything needs checking.</p>
             <div class="success-details">
-                <strong>Assigned Clinic ID:</strong> <span id="successId">-</span><br>
                 <strong>Clinic Name:</strong> <span id="successName">-</span><br>
                 <strong>Doctor Name:</strong> <span id="successDoc">-</span>
             </div>
@@ -965,12 +964,10 @@
 
                 const result = await response.json();
                 if (result && result.success) {
-                    document.getElementById('successId').innerText = result.id;
                     document.getElementById('successName').innerText = name.split('|')[0].trim();
                     document.getElementById('successDoc').innerText = doctor_name.split('|')[0].trim();
                     
                     document.getElementById('successDialog').classList.add('active');
-                    if (result.droppedColumns && result.droppedColumns.length) alert(result.message);
                 } else {
                     alert('Submission failed: ' + (result.error || 'Unknown error'));
                 }

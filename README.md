@@ -1,20 +1,25 @@
 # KOMICARE
 
-서울을 찾는 외국인 의료 여행자를 위한 피부과·성형외과 매칭 사이트입니다. 정적 페이지(HTML/CSS/JS)와 Vercel Serverless Function(`api/`), Supabase(PostgreSQL)로 구성되어 있습니다.
+서울을 찾는 외국인 의료 여행자를 위한 피부과·성형외과 매칭 사이트입니다. 정적 페이지(HTML/CSS/JS)와 Vercel Serverless Function(`api/`)으로 구성되어 있고, **데이터베이스를 쓰지 않습니다.**
+
+- **병원 목록**: 저장소의 [data/clinics.json](data/clinics.json) 파일. 사이트가 이 파일을 그대로 읽습니다. GitHub Actions가 매월 공공데이터로 갱신해 커밋하면 Vercel이 다시 배포합니다.
+- **사용자가 보내는 정보**(대기자 이메일, 예약 요청, 파트너 등록): 운영자의 **Google 스프레드시트**에 한 줄씩 쌓입니다. 파트너 등록은 시트에서 승인하면 다음 갱신 때 사이트에 반영됩니다.
 
 | 경로 | 내용 |
 |---|---|
 | `/` (`index.html`) | 메인 페이지 — 피부 타입 진단, 병원 디렉토리, 리뷰, 다국어(en/ko/ja/zh), 라이트·다크 테마 |
 | `/clinic` (`clinic.html`) | 파트너 병원 등록 포털 (초대 코드 필요) |
 | `/whitepaper` (`whitepaper.html`) | 파트너 의료진용 백서 |
-| `api/clinics.js` | 병원 목록 API (파트너 병원 + 공공데이터 병원) |
-| `api/submit-clinic.js` | 파트너 병원 등록 API |
-| `api/book.js`, `api/subscribe.js` | 예약, 대기자 명단 API |
-| `scripts/import-hira.js` | 건강보험심사평가원 공공데이터 가져오기 스크립트 |
-| `scripts/enrich-doctors.js` | 병원 홈페이지에서 원장 이름 찾기 |
-| `.github/workflows/import-hira.yml` | 매월 공공데이터 자동 갱신 (GitHub Actions) |
-| `data/hira-sync.json` | 마지막 자동 갱신 결과 (자동으로 커밋됨) |
-| `supabase_schema.sql` | DB 스키마 |
+| `data/clinics.json` | 병원 목록 (공공데이터 병원 + 파트너 병원) |
+| `data/hira-sync.json` | 마지막 자동 갱신 결과 |
+| `api/submit-clinic.js` | 파트너 병원 등록 → 시트 `partners` 탭 |
+| `api/book.js` | 예약 요청 → 시트 `bookings` 탭 |
+| `api/subscribe.js` | 대기자 명단 → 시트 `leads` 탭 |
+| `scripts/google-apps-script.gs` | 스프레드시트에 붙여넣는 저장용 스크립트 |
+| `scripts/import-hira.js` | 건강보험심사평가원 공공데이터 가져오기 |
+| `scripts/enrich-doctors.js` | 원장 이름 채우기 (병원 홈페이지·병원 이름·운영자 확인) |
+| `scripts/apply-partners.js` | 시트에서 승인한 파트너 등록을 `data/clinics.json`에 반영 |
+| `.github/workflows/import-hira.yml` | 매월 자동 갱신 (GitHub Actions) |
 
 코드 구조와 변경 내역은 [walkthrough.md](walkthrough.md)에 정리되어 있습니다.
 
@@ -22,38 +27,39 @@
 
 ## 1. 처음 설정하기
 
-### 1-1. Supabase
+### 1-1. Google 스프레드시트 (사용자 입력 저장)
 
-1. [Supabase](https://supabase.com)에서 새 프로젝트를 만듭니다.
-2. **SQL Editor** → **New query**에 [supabase_schema.sql](supabase_schema.sql) 전체를 붙여넣고 **Run**을 누릅니다.
-3. **Project Settings → API**에서 아래 두 값을 확인합니다.
-   - **Project URL** (`https://<project-id>.supabase.co`) → `SUPABASE_URL`
-   - **service_role key** (비공개) → `SUPABASE_SERVICE_ROLE_KEY`
-     > `anon` 키가 아니라 `service_role` 키여야 서버에서 쓰기가 됩니다. 이 키는 절대 프론트엔드 코드나 채팅에 붙여넣지 마세요.
+1. [Google Sheets](https://sheets.google.com)에서 빈 스프레드시트를 만듭니다(이름 자유, 예: `KOMICARE 접수`).
+2. **확장 프로그램 → Apps Script**를 열고, 기본 코드를 지운 뒤 [scripts/google-apps-script.gs](scripts/google-apps-script.gs) 전체를 붙여넣고 저장합니다.
+3. 왼쪽 **⚙ 프로젝트 설정 → 스크립트 속성 → 속성 추가**: 이름 `KOMICARE_SECRET`, 값은 길고 무작위인 문자열(비밀번호 생성기로 40자 이상). 이 값이 `SHEET_WEBHOOK_SECRET`이 됩니다.
+4. 오른쪽 위 **배포 → 새 배포 → 유형: 웹 앱**
+   - 실행 사용자: **나**
+   - 액세스 권한: **모든 사용자**
+   - 배포 후 권한 승인 창이 뜨면 본인 계정으로 허용합니다.
+5. 나온 **웹 앱 URL**(`https://script.google.com/macros/s/…/exec`)이 `SHEET_WEBHOOK_URL`입니다.
 
-#### 이미 DB를 만들어 둔 경우 (마이그레이션)
+탭(`leads`, `bookings`, `partners`)은 첫 접수 때 자동으로 생깁니다. URL을 아는 사람이라도 비밀 값 없이는 읽거나 쓸 수 없고, 사이트에서 들어온 값은 수식으로 실행되지 않도록 텍스트로 저장됩니다.
 
-기존 DB에는 최근 추가된 컬럼이 없습니다. SQL Editor에서 [supabase_schema.sql](supabase_schema.sql)의 아래 두 블록만 실행하세요. 여러 번 실행해도 안전합니다.
+> 스크립트를 고친 뒤에는 **배포 → 배포 관리 → 수정(연필) → 버전: 새 버전**으로 다시 배포해야 반영됩니다(URL은 그대로).
 
-- **5-1**: 파트너 포털 다국어 표기 저장 (`translations` 컬럼)
-- **5-2**: 공공데이터 병원 저장 (`source`, `hira_ykiho`, `address`, `phone` 등 + 파트너 전용 컬럼의 NOT NULL 해제)
-- **5-4**: 홈페이지에서 찾은 원장 이름 저장 (`doctor_names`, `doctor_source_url`, `doctor_checked_at`, `doctor_opt_out`)
-- **5-3**: 병원명 UNIQUE 제약 제거. 서울에는 이름이 같은 서로 다른 병원이 있어(예: 갤러리아피부과의원 5곳) 이 제약이 있으면 일부가 저장되지 않습니다
+### 1-2. 환경 변수
 
-실행하지 않아도 사이트와 병원 등록은 동작하지만, 번역과 공공데이터는 저장되지 않습니다.
-
-### 1-2. Vercel 환경 변수
-
-Vercel 프로젝트 → **Settings → Environment Variables**에 추가합니다.
+Vercel 프로젝트 → **Settings → Environment Variables**:
 
 | 이름 | 필수 | 설명 |
 |---|---|---|
-| `SUPABASE_URL` | ✓ | Supabase Project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | ✓ | Supabase service_role key |
+| `SHEET_WEBHOOK_URL` | ✓ | 1-1의 웹 앱 URL |
+| `SHEET_WEBHOOK_SECRET` | ✓ | 1-1의 `KOMICARE_SECRET`과 같은 값 |
 | `PARTNER_INVITE_CODE` | ✓ | 파트너 포털 초대 코드. 서버에서만 검증되며, 없으면 파트너 등록이 막힙니다 |
-| `HIRA_SERVICE_KEY` | 공공데이터 사용 시 | data.go.kr 건강보험심사평가원 병원정보서비스 키 |
 
-Supabase 값이 없으면 API는 샘플 데이터로 동작하는 시뮬레이션 모드가 됩니다(로컬 미리보기용).
+시트 값이 없으면 사이트와 병원 목록은 정상 동작하고, 이메일·예약·등록 전송만 "지금은 이용할 수 없음" 오류가 납니다.
+
+GitHub 저장소 → **Settings → Secrets and variables → Actions** (매월 자동 갱신용):
+
+| 이름 | 설명 |
+|---|---|
+| `HIRA_SERVICE_KEY` | data.go.kr 건강보험심사평가원 병원정보서비스 키 |
+| `SHEET_WEBHOOK_URL`, `SHEET_WEBHOOK_SECRET` | 위와 같은 값. 승인된 파트너 등록을 가져올 때 사용 (없으면 그 단계만 건너뜀) |
 
 ### 1-3. 배포
 
@@ -67,13 +73,15 @@ vercel env pull .env.local
 vercel dev
 ```
 
+병원 목록만 보려면 아무 정적 서버로 폴더를 열어도 됩니다(`npx serve .`).
+
 ---
 
 ## 2. 파트너 포털 사용법 (`/clinic`)
 
 병원 원장님이 직접 병원을 등록하는 페이지입니다.
 
-> **이미 공공데이터로 올라와 있는 병원이라면**: 사이트에서 병원 카드를 눌러 상세 화면 아래의 **"이 병원 원장님이신가요?"**를 누르세요. 포털이 그 병원 이름·지역으로 미리 채워진 채 열리고, 등록하면 공공데이터 카드가 파트너 카드로 **전환**됩니다(새 카드가 따로 생기지 않으며 주소·전화·지도는 유지). 전환된 병원은 매월 자동 갱신이 덮어쓰지 않습니다.
+> **이미 공공데이터로 올라와 있는 병원이라면**: 사이트에서 병원 카드를 눌러 상세 화면 아래의 **"이 병원 원장님이신가요?"**를 누르세요. 포털이 그 병원 이름·지역으로 미리 채워진 채 열리고, 승인되면 공공데이터 카드가 파트너 카드로 **전환**됩니다(새 카드가 따로 생기지 않으며 주소·전화·지도는 유지). 전환된 병원은 매월 자동 갱신이 덮어쓰지 않습니다.
 
 1. `/clinic`에 접속해 운영자에게 받은 **초대 코드**를 입력합니다. 코드는 서버에서만 확인되며 페이지 소스에는 들어 있지 않습니다.
 2. **기본 정보**를 입력합니다. 병원명·위치·소개·직함·소개글은 `English | 한국어` 형식으로 쓰면 한국어 화면에서 한국어 부분이 표시됩니다.
@@ -85,11 +93,17 @@ vercel dev
    - 아래 경고 상자에 **비어 있어서 영어로 표시될 수 있는 항목**이 언어별로 나옵니다.
    - 빈 항목이 있는 채로 등록하면 확인 창이 뜹니다. 취소하면 비어 있는 언어 탭으로 이동합니다.
    - 비워 둔 항목은 사이트의 자동 번역 사전에 있는 단어로만 이루어진 경우 자동 번역되고, 그렇지 않으면 영어 원문 그대로 표시됩니다(언어가 섞여 나오지 않습니다).
-6. 오른쪽 **Real-time Preview**로 카드 모양을 확인한 뒤 **Submit Registration**을 누릅니다.
+6. 오른쪽 **Real-time Preview**로 카드 모양을 확인한 뒤 **Submit Registration**을 누릅니다. "검토 후 게시됩니다" 안내가 뜹니다.
 
-DB에 마이그레이션 5-1이 적용되지 않았다면 등록은 되지만 "번역이 저장되지 않았다"는 안내가 뜹니다.
+### 운영자: 등록 승인하기
+
+1. 스프레드시트 `partners` 탭에 `상태 = pending`으로 새 줄이 생깁니다. `등록 내용(JSON)` 칸에 입력 전체가, `전환할 공공데이터 병원 id` 칸에 "이 병원 원장님이신가요?"로 들어온 경우의 병원 id가 있습니다.
+2. 병원·원장님을 확인한 뒤 `상태` 칸을 **`approved`**로 바꿉니다(거절은 `rejected` 등 아무 값).
+3. 다음 자동 갱신(매월 1일) 때 사이트에 반영되고 `상태`가 `applied`, `사이트 반영 id`에 병원 id가 채워집니다. 바로 반영하려면 GitHub **Actions → Import HIRA clinics → Run workflow**를 누르세요.
 
 등록 직후에는 평점이 없으므로 카드에 별점 대신 **"신규"**가, 상세 화면에 "아직 리뷰가 없습니다"가 표시됩니다. 평점과 13개 항목 점수는 실제 방문 인증 리뷰가 쌓인 뒤에만 나타납니다.
+
+예약 요청은 `bookings` 탭에 쌓입니다. 사이트는 "요청 접수"로만 안내하므로, 병원과 확인한 뒤 고객에게 이메일로 확정해 주세요.
 
 ---
 
@@ -103,25 +117,22 @@ DB에 마이그레이션 5-1이 적용되지 않았다면 등록은 되지만 "�
 |---|---|
 | 병원명, 주소, 전화번호, 홈페이지, 진료과목, 종별(의원/병원), 의사 수·전문의 수, 좌표(지도) | 평점, 리뷰, 의사 이름·프로필, 수면마취·외국인 보험·애프터케어 등 안전 배지, 예약 |
 
-공공데이터에는 의사 이름이 없으므로, 공공데이터 병원은 병원명·지역·주소·진료과목으로만 검색됩니다(원장 이름으로 찾게 하려면 해당 병원이 포털로 파트너 등록을 해야 합니다). 공공데이터 병원은 코미케어가 검증한 곳이 아니므로 사이트에 **"미인증 · 공공데이터"** 배지와 출처를 함께 표시하고, 파트너 병원 뒤에 나열합니다. 평점·리뷰 필터를 켜면 공공데이터 병원은 제외됩니다. 실제 리뷰나 파트너 등록 없이 평점·의사 정보를 붙이지 마세요(사실과 다른 광고가 될 수 있습니다).
+공공데이터에는 의사 이름이 없으므로, 원장 이름은 아래 "원장 이름"의 방법으로 따로 채웁니다. 병원은 병원명·원장 이름·지역·주소·진료과목으로 검색됩니다. 공공데이터 병원은 코미케어가 검증한 곳이 아니므로 사이트에 **"미인증 · 공공데이터"** 배지와 출처를 함께 표시하고, 파트너 병원 뒤에 나열합니다. 평점·리뷰 필터를 켜면 공공데이터 병원은 제외됩니다. 실제 리뷰나 파트너 등록 없이 평점·의사 정보를 붙이지 마세요(사실과 다른 광고가 될 수 있습니다).
 
 ### 실행 방법
 
 1. [data.go.kr](https://www.data.go.kr)에서 **"건강보험심사평가원_병원정보서비스"** 활용 신청 → 승인 후 마이페이지에서 서비스 키를 확인합니다. (Encoding / Decoding 키 중 아무거나 사용 가능)
-2. Vercel 환경 변수에 `HIRA_SERVICE_KEY`를 추가합니다.
-3. DB에 마이그레이션 **5-2**를 적용합니다.
-4. 로컬에 환경 변수를 받습니다.
+2. 로컬 `.env` 파일에 `HIRA_SERVICE_KEY=키`를 적고, GitHub Secrets에도 같은 이름으로 추가합니다.
+3. 먼저 저장 없이 확인합니다. 결과는 `scripts/hira-preview.json`에 저장됩니다.
    ```bash
-   vercel env pull .env.local
+   node --env-file=.env scripts/import-hira.js --dry-run
    ```
-5. 먼저 저장 없이 확인합니다. 결과는 `scripts/hira-preview.json`에 저장됩니다.
+4. 문제가 없으면 `data/clinics.json`에 저장합니다. 같은 병원은 `hira_ykiho`(심평원 고유 ID) 기준으로 갱신되므로 여러 번 실행해도 중복되지 않고, id·원장 이름·파트너로 전환된 병원은 그대로 유지됩니다. 커밋·푸시하면 사이트에 반영됩니다.
    ```bash
-   node scripts/import-hira.js --dry-run
+   node --env-file=.env scripts/import-hira.js
    ```
-6. 문제가 없으면 Supabase에 저장합니다. 같은 병원은 `hira_ykiho`(심평원 고유 ID) 기준으로 갱신되므로 여러 번 실행해도 중복되지 않습니다.
-   ```bash
-   node scripts/import-hira.js
-   ```
+
+HIRA API가 일시적 오류(호출 한도 등)를 내면 잠시 기다렸다가 최대 5번 다시 시도합니다.
 
 옵션:
 
@@ -138,14 +149,19 @@ DB에 마이그레이션 5-1이 적용되지 않았다면 등록은 되지만 "�
 
 ### 매월 자동 갱신 (GitHub Actions)
 
-[.github/workflows/import-hira.yml](.github/workflows/import-hira.yml)이 **매월 1일 오전 9시(KST)**에 자동으로 가져오기를 실행합니다. GitHub 공개 저장소라 무료입니다.
+[.github/workflows/import-hira.yml](.github/workflows/import-hira.yml)이 **매월 1일 오전 9시(KST)**에 아래 순서로 실행합니다. GitHub 공개 저장소라 무료입니다.
+
+1. 시트에서 승인된 파트너 등록 반영 (`scripts/apply-partners.js`)
+2. 공공데이터 갱신 (`scripts/import-hira.js`)
+3. 원장 이름 수집 (`scripts/enrich-doctors.js`)
+4. `data/clinics.json`, `data/hira-sync.json` 커밋 → Vercel 자동 배포
 
 - 새로 생긴 병원은 추가되고, 바뀐 정보(전화번호·주소·의사 수 등)는 갱신됩니다.
 - 이번 공공데이터에 없는 병원(폐업 등)은 삭제하지 않고 숨김(`active = false`) 처리합니다. 다시 나타나면 자동으로 다시 표시됩니다.
 - 한 번에 절반 넘게 사라지는 경우는 폐업이 아니라 API 오류일 가능성이 높으므로, 숨김 처리를 건너뜁니다.
-- 실행 결과는 [data/hira-sync.json](data/hira-sync.json)에 커밋됩니다(가져온 수, 활성 병원 수, 숨긴 수). 이 커밋 덕분에 GitHub가 60일 동안 활동이 없는 저장소의 예약 실행을 멈추는 일도 막습니다.
+- 실행 결과는 [data/hira-sync.json](data/hira-sync.json)에 기록됩니다(가져온 수, 활성 병원 수, 숨긴 수). 매월 커밋 덕분에 GitHub가 60일 동안 활동이 없는 저장소의 예약 실행을 멈추는 일도 막습니다.
 
-필요한 GitHub 저장소 Secrets (Settings → Secrets and variables → Actions): `HIRA_SERVICE_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`.
+필요한 GitHub 저장소 Secrets는 1-2를 보세요.
 
 바로 한 번 실행하려면 GitHub 저장소 → **Actions → Import HIRA clinics → Run workflow**를 누르거나:
 
@@ -156,7 +172,7 @@ gh workflow run import-hira.yml -R yinamsu/Komi
 로컬에서 같은 작업을 하려면:
 
 ```bash
-node scripts/import-hira.js --deactivate-missing --summary=data/hira-sync.json
+node --env-file=.env scripts/import-hira.js --deactivate-missing --summary=data/hira-sync.json
 ```
 
 ### 원장 이름
@@ -191,24 +207,19 @@ node scripts/enrich-doctors.js --from-clinic-names
 
 `--only-missing`은 아직 이름이 없는 홈페이지 병원을 날짜와 관계없이 다시 확인하고, `--from-clinic-names`는 병원 이름에서 원장 이름을 채웁니다. `--dry-run`은 저장하지 않습니다.
 
-**운영자가 직접 확인한 이름 넣기** (예: 원장님께 직접 확인한 경우):
+**운영자가 직접 확인한 이름 넣기** (예: 원장님께 직접 확인한 경우). 병원 id는 사이트 상세 화면의 "이 병원 원장님이신가요?" 링크 주소(`claim=…`)나 `data/clinics.json`에서 찾습니다. 실행 후 커밋·푸시하세요.
 
-```sql
-UPDATE public.clinics SET doctor_names = ARRAY['권혜련'], doctor_source_url = 'komicare:operator', doctor_checked_at = now() WHERE id = 5874;
+```bash
+node scripts/enrich-doctors.js --operator --clinic-id=병원id --names=권혜련
 ```
 
-**정정·삭제 요청이 오면**: 원장님이 파트너로 등록(위의 "이 병원 원장님이신가요?")하면 본인 정보로 바뀝니다. 이름을 아예 빼 달라는 요청이면 아래 SQL로 처리하세요. `doctor_opt_out`이 켜진 병원은 다시 수집되지 않습니다.
-
-```sql
-UPDATE public.clinics SET doctor_names = NULL, doctor_source_url = NULL, doctor_opt_out = true WHERE id = /* 병원 id */;
-```
+**정정·삭제 요청이 오면**: 원장님이 파트너로 등록(위의 "이 병원 원장님이신가요?")하면 본인 정보로 바뀝니다. 이름을 아예 빼 달라는 요청이면 `data/clinics.json`에서 그 병원 줄의 `doctor_names`, `doctor_source_url`을 지우고 `"doctor_opt_out":true`를 넣은 뒤 커밋하세요. `doctor_opt_out`이 켜진 병원은 다시 수집되지 않습니다.
 
 ### 샘플 데이터 (삭제 완료)
 
 MVP 단계라 실제 파트너 병원은 아직 없습니다. 2026-10-22에 아래 샘플(가상) 데이터를 모두 삭제했습니다.
 
-- Supabase `clinics` 테이블의 샘플 병원 120곳 (삭제 전 로컬 `backups/clinics-samples-2026-10-22.json`에 백업, git에는 올라가지 않음)
-- `supabase_schema.sql`의 샘플 병원 INSERT
+- DB의 샘플 병원 120곳 (삭제 전 로컬 `backups/clinics-samples-2026-10-22.json`에 백업, git에는 올라가지 않음)과 스키마 파일의 샘플 INSERT
 - 코드 속 샘플 병원 목록, 500곳 자동 생성 코드, 샘플 리뷰 32개
 - 리뷰가 없는 병원에 붙이던 고정 점수·임의 경력 연수, 신규 등록 시 자동으로 붙던 5.0 평점
 
@@ -227,7 +238,14 @@ MVP 단계라 실제 파트너 병원은 아직 없습니다. 2026-10-22에 아�
 
 ## 5. 동작 확인
 
-- 메인 페이지에서 피부 타입 진단을 마치고 이메일을 제출한 뒤 Supabase **Table Editor → `leads`**에 저장됐는지 확인합니다.
-- `/clinic`에서 테스트 병원을 등록한 뒤 메인 페이지 디렉토리에 나타나는지 확인합니다.
+- 메인 페이지에서 피부 타입 진단을 마치고 이메일을 제출한 뒤 스프레드시트 `leads` 탭에 줄이 생겼는지 확인합니다.
+- 병원 상세 화면에서 예약 요청을 보낸 뒤 `bookings` 탭을 확인합니다.
+- `/clinic`에서 테스트 병원을 등록하면 `partners` 탭에 `pending`으로 들어옵니다. `approved`로 바꾸고 Actions에서 Run workflow를 누르면 디렉토리에 나타납니다(확인 후 그 줄은 `data/clinics.json`에서 지우세요).
 - 공공데이터를 가져온 뒤 디렉토리에 "미인증 · 공공데이터" 카드가 보이는지, 카드를 누르면 주소·전화·출처가 나오는지 확인합니다.
 - 리뷰 섹션은 실제 리뷰가 없으면 "아직 등록된 리뷰가 없습니다"와 `0 / – / –` 통계가 보이는 것이 정상입니다.
+
+---
+
+## 6. Supabase에서 옮겨 온 경우
+
+2026-11에 Supabase를 걷어냈습니다. 병원 데이터는 공공데이터에서 다시 만들었고 원장 이름도 다시 수집했습니다. Supabase에 남은 `leads`(대기자 이메일)·`bookings`가 필요하면 Supabase 대시보드에서 프로젝트를 복구(Restore)한 뒤 Table Editor → Export CSV로 받아 시트에 붙여넣으세요. 이후 Vercel의 `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`와 GitHub Secrets의 같은 값, Supabase 프로젝트는 삭제해도 됩니다.

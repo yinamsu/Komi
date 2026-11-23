@@ -1,40 +1,23 @@
-const { createClient } = require('@supabase/supabase-js');
+const { sendToSheet, clean } = require('./_lib/sheet');
 
+// Waitlist signups from the skin-type quiz -> "leads" tab of the Google Sheet (duplicates ignored there)
 module.exports = async (req, res) => {
     if (req.method !== 'POST') {
         return res.status(405).json({ error: 'Method Not Allowed' });
     }
 
     try {
-        const { email, fitzpatrickType } = req.body;
+        const { email, fitzpatrickType } = req.body || {};
 
-        if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
+        if (!email || typeof email !== 'string' || email.length > 254 || !/^\S+@\S+\.\S+$/.test(email)) {
             return res.status(400).json({ error: 'Valid email is required.' });
         }
+        const type = parseInt(fitzpatrickType, 10);
 
-        const supabaseUrl = process.env.SUPABASE_URL;
-        const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-        if (!supabaseUrl || !supabaseKey) {
-            return res.status(200).json({ success: true, message: "Simulation success mode active." });
-        }
-
-        const supabase = createClient(supabaseUrl, supabaseKey);
-
-        const { error } = await supabase
-            .from('leads')
-            .insert([{ email, fitzpatrick_type: parseInt(fitzpatrickType), created_at: new Date().toISOString() }]);
-
-        if (error) {
-            // OWASP 가이드라인 준수: 가입 여부 탐지 공격 차단을 위해 중복 가입이 발생하더라도 해커에게 내부 데이터 유무를 누설하지 않고 200 성공 메시지로 래핑 처리
-            if (error.code === '23505') {
-                return res.status(200).json({ success: true, message: 'Successfully added to waitlist!' });
-            }
-            throw error;
-        }
-
+        await sendToSheet('lead', { email: clean(email, 254), fitzpatrick_type: Number.isInteger(type) && type >= 1 && type <= 6 ? type : '' });
         return res.status(200).json({ success: true, message: 'Successfully added to waitlist!' });
     } catch (err) {
-        return res.status(500).json({ error: 'Internal Server Error.' });
+        console.error('API error saving waitlist email:', err.message);
+        return res.status(err.notConfigured ? 503 : 500).json({ error: 'Internal Server Error.' });
     }
 };

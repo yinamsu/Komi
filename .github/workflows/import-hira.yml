@@ -1,6 +1,9 @@
-# Monthly refresh of public clinic data (HIRA open API -> Supabase), then director names from homepages.
+# Monthly refresh of the clinic directory (data/clinics.json):
+#   1. publish partner registrations approved in the Google Sheet
+#   2. refresh public clinic data from the HIRA open API, hiding clinics that closed
+#   3. add director names from clinic homepages and clinic names
 # Runs on the 1st of every month at 09:00 KST, or on demand from the Actions tab ("Run workflow").
-# Needs repository secrets: HIRA_SERVICE_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+# Repository secrets: HIRA_SERVICE_KEY, SHEET_WEBHOOK_URL, SHEET_WEBHOOK_SECRET.
 name: Import HIRA clinics
 
 on:
@@ -22,48 +25,48 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # The scripts only use Node built-ins, so there is nothing to install
       - uses: actions/setup-node@v5
         with:
-          # supabase-js needs the native WebSocket that Node 22+ provides
           node-version: 22
-          cache: npm
 
-      - run: npm ci
+      # Skipped quietly when the sheet secrets are not set
+      - name: Publish approved partner registrations
+        env:
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          SHEET_WEBHOOK_SECRET: ${{ secrets.SHEET_WEBHOOK_SECRET }}
+        run: node scripts/apply-partners.js
 
       - name: Import clinics and hide ones that closed
         env:
           HIRA_SERVICE_KEY: ${{ secrets.HIRA_SERVICE_KEY }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/import-hira.js --deactivate-missing --summary=data/hira-sync.json
 
       # Director names from clinics' own homepages; only new clinics and ones not checked for 30 days
       - name: Add director names from clinic homepages
         # Best effort: a scraping problem should not fail the clinic import
         continue-on-error: true
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/enrich-doctors.js --recheck-days=30
 
       # Clinics still without a name but named after their director ("김소영피부과의원")
       - name: Add director names from clinic names
         continue-on-error: true
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/enrich-doctors.js --from-clinic-names
 
-      # Committing the summary keeps a sync history and keeps the repo active, since GitHub pauses
-      # scheduled workflows in public repos after 60 days without commits
-      - name: Commit sync summary
+      # The site reads data/clinics.json directly, so this commit is what publishes the refresh (Vercel
+      # redeploys on push). It also keeps the repo active: GitHub pauses scheduled workflows in public
+      # repos after 60 days without commits.
+      # Runs even if the HIRA import failed, so partners already marked "applied" in the sheet still
+      # get published (the job is still reported as failed)
+      - name: Commit clinic data
+        if: ${{ !cancelled() }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/hira-sync.json
+          git add data/clinics.json data/hira-sync.json
           if git diff --cached --quiet; then
-            echo "No summary changes"
+            echo "No data changes"
           else
-            git commit -m "chore(data): HIRA clinic sync $(date -u +%Y-%m-%d)"
+            git commit -m "chore(data): Clinic directory sync $(date -u +%Y-%m-%d)"
             git push
           fi
