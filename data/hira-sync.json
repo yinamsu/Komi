@@ -1,11 +1,10 @@
 {
-  "synced_at": "2026-11-23T03:12:50.493Z",
+  "synced_at": "2026-12-01T13:15:33.903Z",
   "scope": "aesthetic",
-  "fetched": 5821,
-  "imported": 3737,
-  "active_before": 0,
-  "active_after": 3737,
-  "deactivated": 0,
-  "deactivation_skipped": false,
-  "note": "rebuilt from scratch after moving off Supabase"
+  "fetched": 5824,
+  "imported": 3741,
+  "active_before": 3737,
+  "active_after": 3741,
+  "deactivated": 5,
+  "deactivation_skipped": false
 }
